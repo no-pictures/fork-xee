@@ -2,7 +2,6 @@ use ahash::{HashMap, HashMapExt, HashSetExt};
 use xee_name::{Name, Namespaces, FN_NAMESPACE};
 
 use std::collections::HashSet;
-use std::path::PathBuf;
 use xee_interpreter::{
     context::StaticContext,
     error,
@@ -19,6 +18,7 @@ use xee_xslt_ast::{
 use xot::xmlname::{NameStrInfo, OwnedName};
 
 use crate::priority::default_priority;
+use crate::resolver::{FileSystemResolver, StylesheetResolver};
 
 struct IrConverter<'a> {
     variables: Variables,
@@ -70,6 +70,24 @@ pub fn parse_with_base_dir_and_initial_mode(
     base_dir: Option<std::path::PathBuf>,
     initial_mode: Option<String>,
 ) -> error::SpannedResult<interpreter::Program> {
+    let resolver = FileSystemResolver::new(base_dir);
+    parse_with_resolver_and_initial_mode(static_context, xslt, &resolver, initial_mode)
+}
+
+pub fn parse_with_resolver(
+    static_context: StaticContext,
+    xslt: &str,
+    resolver: &dyn StylesheetResolver,
+) -> error::SpannedResult<interpreter::Program> {
+    parse_with_resolver_and_initial_mode(static_context, xslt, resolver, None)
+}
+
+pub fn parse_with_resolver_and_initial_mode(
+    static_context: StaticContext,
+    xslt: &str,
+    resolver: &dyn StylesheetResolver,
+    initial_mode: Option<String>,
+) -> error::SpannedResult<interpreter::Program> {
     let transform = parse_transform(xslt);
     // TODO: better error handling
     let mut transform = match transform {
@@ -82,7 +100,7 @@ pub fn parse_with_base_dir_and_initial_mode(
     // Process xsl:import and xsl:include directives
     let mut visited = HashSet::new();
     transform.declarations =
-        process_imports_and_includes(transform.declarations, base_dir, &mut visited)?;
+        process_imports_and_includes(transform.declarations, resolver, &mut visited)?;
 
     let initial_mode = parse_initial_mode_value(initial_mode)?;
     if matches!(initial_mode, ast::ApplyTemplatesModeValue::Unnamed) {
@@ -163,8 +181,8 @@ fn map_parse_error(xslt: &str, error: ElementError) -> error::SpannedError {
 
 fn process_imports_and_includes(
     declarations: ast::Declarations,
-    base_dir: Option<std::path::PathBuf>,
-    visited: &mut HashSet<PathBuf>,
+    resolver: &dyn StylesheetResolver,
+    visited: &mut HashSet<String>,
 ) -> error::SpannedResult<ast::Declarations> {
     let mut local_declarations = Vec::new();
     let mut imports = Vec::new(); // Collect imports in order
@@ -173,36 +191,34 @@ fn process_imports_and_includes(
         match &decl {
             ast::Declaration::Import(import) => {
                 // Load and parse the imported stylesheet
-                let (imported_decls, resolved_path) =
-                    load_stylesheet(&import.href.to_string(), base_dir.as_ref())?;
-                if visited.contains(&resolved_path) {
+                let (imported_decls, resolved_key) =
+                    load_stylesheet(&import.href.to_string(), resolver)?;
+                if visited.contains(&resolved_key) {
                     return Err(error::Error::Unsupported(format!(
                         "Circular import detected: '{}'",
-                        resolved_path.display()
+                        resolved_key
                     ))
                     .into());
                 }
-                visited.insert(resolved_path);
+                visited.insert(resolved_key);
                 // Recursively process imports in the imported stylesheet
-                let processed =
-                    process_imports_and_includes(imported_decls, base_dir.clone(), visited)?;
+                let processed = process_imports_and_includes(imported_decls, resolver, visited)?;
                 imports.push(processed);
             }
             ast::Declaration::Include(include) => {
                 // Load and parse the included stylesheet
-                let (included_decls, resolved_path) =
-                    load_stylesheet(&include.href.to_string(), base_dir.as_ref())?;
-                if visited.contains(&resolved_path) {
+                let (included_decls, resolved_key) =
+                    load_stylesheet(&include.href.to_string(), resolver)?;
+                if visited.contains(&resolved_key) {
                     return Err(error::Error::Unsupported(format!(
                         "Circular include detected: '{}'",
-                        resolved_path.display()
+                        resolved_key
                     ))
                     .into());
                 }
-                visited.insert(resolved_path);
+                visited.insert(resolved_key);
                 // Recursively process imports in the included stylesheet
-                let processed =
-                    process_imports_and_includes(included_decls, base_dir.clone(), visited)?;
+                let processed = process_imports_and_includes(included_decls, resolver, visited)?;
                 local_declarations.extend(processed);
             }
             _ => {
@@ -223,36 +239,19 @@ fn process_imports_and_includes(
 
 fn load_stylesheet(
     href: &str,
-    base_dir: Option<&std::path::PathBuf>,
-) -> error::SpannedResult<(ast::Declarations, PathBuf)> {
-    // Resolve the file path
-    let path = if let Some(base_dir) = base_dir {
-        base_dir.join(href)
-    } else {
-        std::path::PathBuf::from(href)
-    };
-
-    let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
-
-    // Try to read the file
-    let content = std::fs::read_to_string(&path).map_err(|e| {
-        error::Error::Unsupported(format!(
-            "Failed to load stylesheet '{}': {}",
-            path.display(),
-            e
-        ))
-    })?;
+    resolver: &dyn StylesheetResolver,
+) -> error::SpannedResult<(ast::Declarations, String)> {
+    let (content, key) = resolver.resolve(href)?;
 
     // Parse the stylesheet
     let transform = parse_transform(&content).map_err(|e| {
         error::Error::Unsupported(format!(
             "Failed to parse imported stylesheet '{}': {:?}",
-            path.display(),
-            e
+            href, e
         ))
     })?;
 
-    Ok((transform.declarations, canonical))
+    Ok((transform.declarations, key))
 }
 
 impl<'a> IrConverter<'a> {

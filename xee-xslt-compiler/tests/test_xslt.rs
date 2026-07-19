@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fmt::Write;
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -9,7 +10,9 @@ use xee_interpreter::{
     xml::Documents,
 };
 use xee_name::{Namespaces, FN_NAMESPACE};
-use xee_xslt_compiler::{evaluate, parse, parse_with_base_dir};
+use xee_xslt_compiler::{
+    evaluate, evaluate_with_resolver, parse, parse_with_base_dir, InMemoryResolver,
+};
 use xot::Xot;
 
 fn xml(xot: &Xot, sequence: Sequence) -> String {
@@ -2329,4 +2332,71 @@ fn test_basic_iterate_params() {
         xml(&xot, output),
         "<o><baz>1</baz><baz>2</baz><baz>4</baz></o>"
     );
+}
+
+fn base_stylesheet(marker: &str) -> String {
+    format!(
+        r#"<xsl:transform xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3">
+  <xsl:template match="/"><{marker}/></xsl:template>
+</xsl:transform>"#
+    )
+}
+
+#[test]
+fn test_import_from_memory() {
+    let mut xot = Xot::new();
+    let mut sources = HashMap::new();
+    sources.insert("base.xsl".to_string(), base_stylesheet("imported"));
+    let resolver = InMemoryResolver::new(sources);
+    let output = evaluate_with_resolver(
+        &mut xot,
+        "<doc/>",
+        r#"
+<xsl:transform xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3">
+  <xsl:import href="base.xsl"/>
+</xsl:transform>"#,
+        &resolver,
+    )
+    .unwrap();
+    assert_eq!(xml(&xot, output), "<imported/>");
+}
+
+#[test]
+fn test_include_from_memory() {
+    let mut xot = Xot::new();
+    let mut sources = HashMap::new();
+    sources.insert("base.xsl".to_string(), base_stylesheet("included"));
+    let resolver = InMemoryResolver::new(sources);
+    let output = evaluate_with_resolver(
+        &mut xot,
+        "<doc/>",
+        r#"
+<xsl:transform xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3">
+  <xsl:include href="base.xsl"/>
+</xsl:transform>"#,
+        &resolver,
+    )
+    .unwrap();
+    assert_eq!(xml(&xot, output), "<included/>");
+}
+
+#[test]
+fn test_import_precedence_from_memory() {
+    // The importing stylesheet outranks the imported one.
+    let mut xot = Xot::new();
+    let mut sources = HashMap::new();
+    sources.insert("base.xsl".to_string(), base_stylesheet("imported"));
+    let resolver = InMemoryResolver::new(sources);
+    let output = evaluate_with_resolver(
+        &mut xot,
+        "<doc/>",
+        r#"
+<xsl:transform xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3">
+  <xsl:import href="base.xsl"/>
+  <xsl:template match="/"><main/></xsl:template>
+</xsl:transform>"#,
+        &resolver,
+    )
+    .unwrap();
+    assert_eq!(xml(&xot, output), "<main/>");
 }
