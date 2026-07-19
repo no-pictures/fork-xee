@@ -30,6 +30,7 @@ impl RuleBuilder {
 
 pub type ModeIds = HashMap<ir::ApplyTemplatesModeValue, ModeId>;
 pub type TemplateIds = HashMap<xot::xmlname::OwnedName, function::InlineFunctionId>;
+pub type GlobalIds = HashMap<ir::Name, usize>;
 
 pub struct DeclarationCompiler<'a> {
     program: &'a mut interpreter::Program,
@@ -38,6 +39,7 @@ pub struct DeclarationCompiler<'a> {
     rule_builders: HashMap<ir::ModeValue, Vec<RuleBuilder>>,
     mode_ids: ModeIds,
     template_ids: TemplateIds,
+    global_ids: GlobalIds,
 }
 
 impl<'a> DeclarationCompiler<'a> {
@@ -49,6 +51,7 @@ impl<'a> DeclarationCompiler<'a> {
             rule_builders: HashMap::new(),
             mode_ids: HashMap::new(),
             template_ids: HashMap::new(),
+            global_ids: HashMap::new(),
         }
     }
 
@@ -59,6 +62,7 @@ impl<'a> DeclarationCompiler<'a> {
             &mut self.scopes,
             &self.mode_ids,
             &self.template_ids,
+            &self.global_ids,
         )
     }
 
@@ -69,6 +73,12 @@ impl<'a> DeclarationCompiler<'a> {
         // first keep track of what modes exist, to create a ModeId for them. We do
         // this early so any mode reference within apply-templates will resolve.
         self.compile_modes(declarations);
+
+        // register a slot id per global variable so a reference anywhere, in main
+        // or in a rule, compiles to LoadGlobal.
+        for (id, name) in declarations.global_variables.iter().enumerate() {
+            self.global_ids.insert(name.clone(), id);
+        }
 
         // Named templates compile to functions invoked by name through
         // xsl:call-template. Register their ids before the rules and main, so a
