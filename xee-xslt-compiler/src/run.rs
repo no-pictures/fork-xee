@@ -6,7 +6,8 @@ use xee_interpreter::error;
 use xee_interpreter::interpreter::Program;
 use xee_interpreter::sequence;
 
-use crate::ast_ir::parse;
+use crate::ast_ir::{parse, parse_with_resolver};
+use crate::resolver::StylesheetResolver;
 
 pub fn evaluate_program(
     xot: &mut Xot,
@@ -33,5 +34,22 @@ pub fn evaluate(xot: &mut Xot, xml: &str, xslt: &str) -> error::SpannedResult<se
     let static_context = StaticContext::from_namespaces(namespaces);
     let root = xot.parse(xml).unwrap();
     let program = parse(static_context, xslt).unwrap();
+    evaluate_program(xot, &program, root)
+}
+
+pub fn evaluate_with_resolver(
+    xot: &mut Xot,
+    xml: &str,
+    xslt: &str,
+    resolver: &dyn StylesheetResolver,
+) -> error::SpannedResult<sequence::Sequence> {
+    let namespaces = Namespaces::new(
+        Namespaces::default_namespaces(),
+        "".to_string(),
+        FN_NAMESPACE.to_string(),
+    );
+    let static_context = StaticContext::from_namespaces(namespaces);
+    let root = xot.parse(xml).unwrap();
+    let program = parse_with_resolver(static_context, xslt, resolver)?;
     evaluate_program(xot, &program, root)
 }
