@@ -1263,3 +1263,35 @@ fn test_call_template_keeps_caller_context() {
     .unwrap();
     assert_eq!(xml(&xot, output), "<r>doc</r>");
 }
+
+#[test]
+fn test_call_template_with_param() {
+    let mut xot = Xot::new();
+    let output = evaluate(
+        &mut xot,
+        "<doc/>",
+        r#"
+<xsl:transform xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3">
+  <xsl:template match="/"><a><xsl:call-template name="echo"><xsl:with-param name="x" select="'hi'"/></xsl:call-template></a></xsl:template>
+  <xsl:template name="echo"><xsl:param name="x"/><xsl:value-of select="$x"/></xsl:template>
+</xsl:transform>"#,
+    )
+    .unwrap();
+    assert_eq!(xml(&xot, output), "<a>hi</a>");
+}
+
+#[test]
+fn test_call_template_param_default() {
+    let mut xot = Xot::new();
+    let output = evaluate(
+        &mut xot,
+        "<doc/>",
+        r#"
+<xsl:transform xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="3">
+  <xsl:template match="/"><a><xsl:call-template name="echo"/></a></xsl:template>
+  <xsl:template name="echo"><xsl:param name="x" select="'default'"/><xsl:value-of select="$x"/></xsl:template>
+</xsl:transform>"#,
+    )
+    .unwrap();
+    assert_eq!(xml(&xot, output), "<a>default</a>");
+}
